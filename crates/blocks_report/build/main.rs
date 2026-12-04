@@ -2,12 +2,14 @@ pub mod block_entity_loader;
 pub mod blocks_report_loader;
 pub mod build_report_mappings;
 pub mod internal_mapping;
+mod legacy_mapping;
 mod light;
 
 use crate::block_entity_loader::load_block_entity_data;
 use crate::blocks_report_loader::{BlocksReport, load_block_data};
 use crate::build_report_mappings::build_report_mappings;
 use crate::internal_mapping::build_internal_id_mapping;
+use crate::legacy_mapping::{build_legacy_report_mappings, generate_legacy_block_states};
 use minecraft_protocol::prelude::{BinaryWriter, EncodePacket};
 use proc_macro2::{Ident, Span};
 use protocol_version::protocol_version::ProtocolVersion;
@@ -31,7 +33,16 @@ fn main() -> anyhow::Result<()> {
 
     // 4. Create report mappings
     let mut mappings_arms = Vec::new();
-    let report_mappings = build_report_mappings(&blocks_reports, &internal_mapping);
+    let mut report_mappings = build_report_mappings(&blocks_reports, &internal_mapping);
+
+    // 4b. Create report mappings for pre-flattening versions (before 1.13)
+    let data_dir = Path::new(&env::var("CARGO_MANIFEST_DIR")?)
+        .join("..")
+        .join("..")
+        .join("data_generator")
+        .join("data");
+    report_mappings.extend(build_legacy_report_mappings(&data_dir, &internal_mapping)?);
+    generate_legacy_block_states(&data_dir, out_path, &internal_mapping)?;
     for mapping in report_mappings {
         let file_name = format!("version_mapping_{}", mapping.protocol_version);
         let save_path = out_path.join(file_name);

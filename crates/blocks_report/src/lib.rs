@@ -9,6 +9,7 @@ pub use blocks_report_data::{
 
 include!(concat!(env!("OUT_DIR"), "/get_blocks_reports.rs"));
 include!(concat!(env!("OUT_DIR"), "/block_entity_lookup.rs"));
+include!(concat!(env!("OUT_DIR"), "/legacy_block_states.rs"));
 
 static INTERNAL_MAPPING_DATA: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/internal_mapping"));
 
@@ -36,4 +37,16 @@ pub fn get_block_id(
     internal_id: InternalId,
 ) -> Option<BlocksReportId> {
     report_mapping.get(internal_id as usize).copied()
+}
+
+/// Returns the 1.13 block state string of a legacy block (`id << 4 | meta`, before 1.13).
+/// Unknown metadata values fall back to the block's metadata 0.
+pub fn get_legacy_block_state(legacy_value: u16) -> Option<&'static str> {
+    let find = |value: u16| {
+        LEGACY_BLOCK_STATES
+            .binary_search_by_key(&value, |(v, _)| *v)
+            .ok()
+            .map(|index| LEGACY_BLOCK_STATES[index].1)
+    };
+    find(legacy_value).or_else(|| find(legacy_value & !0xF))
 }

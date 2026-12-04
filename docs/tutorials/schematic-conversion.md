@@ -5,6 +5,7 @@ PicoLimbo supports **Sponge schematic format version 2 and version 3** (`.schem`
 ### Supported Formats
 - **Sponge v2** (`.schem`)
 - **Sponge v3** (`.schem`) - Supported by PicoLimbo since version 1.12.0
+- **MCEdit / WorldEdit 6** (`.schematic`, before 1.13) - Loaded directly, no conversion needed
 
 ## Convert
 

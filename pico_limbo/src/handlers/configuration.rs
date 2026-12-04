@@ -8,8 +8,10 @@ use crate::server::packet_handler::{PacketHandler, PacketHandlerError};
 use crate::server::packet_registry::PacketRegistry;
 use crate::server_brand::SERVER_BRAND;
 use crate::server_state::{ServerCommand, ServerState, TabList, Title, TitleType};
+use blocks_report::get_block_report_id_mapping;
 use minecraft_packets::configuration::acknowledge_finish_configuration_packet::AcknowledgeConfigurationPacket;
 use minecraft_packets::login::Property;
+use minecraft_packets::play::WorldContext;
 use minecraft_packets::play::boss_bar_packet::BossBarPacket;
 use minecraft_packets::play::client_bound_player_abilities_packet::ClientBoundPlayerAbilitiesPacket;
 use minecraft_packets::play::client_bound_plugin_message_packet::PlayClientBoundPluginMessagePacket;
@@ -18,6 +20,7 @@ use minecraft_packets::play::commands_packet::{
 };
 use minecraft_packets::play::game_event_packet::GameEventPacket;
 use minecraft_packets::play::legacy_chat_message_packet::LegacyChatMessagePacket;
+use minecraft_packets::play::legacy_chunk_data_packet::LegacyChunkDataPacket;
 use minecraft_packets::play::legacy_set_title_packet::LegacySetTitlePacket;
 use minecraft_packets::play::login_packet::LoginPacket;
 use minecraft_packets::play::player_info_update_packet::PlayerInfoUpdatePacket;
@@ -33,12 +36,16 @@ use minecraft_packets::play::system_chat_message_packet::SystemChatMessagePacket
 use minecraft_packets::play::tab_list_packet::TabListPacket;
 use minecraft_packets::play::update_light_packet::UpdateLightPacket;
 use minecraft_packets::play::update_time_packet::UpdateTimePacket;
-use minecraft_protocol::prelude::{Dimension as ProtocolDimension, ProtocolVersion, State};
+use minecraft_protocol::prelude::{
+    Coordinates, Dimension as ProtocolDimension, ProtocolVersion, State,
+};
 use pico_registries::Identifier;
 use pico_registries::registry_provider::{Dimension as RegistryDimension, DimensionInfo};
 use pico_structures::prelude::SchematicError;
 use pico_text_component::prelude::Component;
 use std::num::TryFromIntError;
+use std::sync::Arc;
+use tracing::warn;
 
 impl PacketHandler for AcknowledgeConfigurationPacket {
     fn handle(
@@ -220,6 +227,8 @@ pub fn send_play_packets(
 
     if protocol_version.is_after_inclusive(ProtocolVersion::V1_13) {
         send_world(batch, protocol_version, server_state)?;
+    } else if protocol_version == ProtocolVersion::V1_8 {
+        send_legacy_world(batch, protocol_version, server_state)?;
     }
     Ok(())
 }
@@ -460,6 +469,49 @@ fn send_world(
         );
         batch.chain_iter(light_iter);
     }
+    Ok(())
+}
+
+/// Sends the schematic to 1.8 clients. Without a schematic, no chunk is sent, like before.
+fn send_legacy_world(
+    batch: &mut Batch,
+    protocol_version: ProtocolVersion,
+    server_state: &ServerState,
+) -> Result<(), PacketHandlerError> {
+    /// Plains biome id before 1.13
+    const PLAINS_BIOME_ID: u8 = 1;
+
+    let Some(world) = server_state.world() else {
+        return Ok(());
+    };
+    let Ok(report_id_mapping) = get_block_report_id_mapping(protocol_version) else {
+        warn!("No block mapping for version {protocol_version}");
+        return Ok(());
+    };
+    let context = WorldContext {
+        world,
+        paste_origin: Coordinates::new_uniform(0),
+        report_id_mapping: Arc::new(report_id_mapping),
+    };
+
+    let has_sky_light = server_state.spawn_dimension().legacy_i8() == 0;
+    let (x, _, z) = server_state.spawn_position();
+    let center_chunk = world_position_to_chunk_position((x, z))?;
+    let view_distance = server_state.view_distance();
+
+    let chunk_iter = SpiralIterator::new(center_chunk.0, center_chunk.1, view_distance).map(
+        move |(chunk_x, chunk_z)| {
+            let packet = LegacyChunkDataPacket::from_world(
+                chunk_x,
+                chunk_z,
+                &context,
+                PLAINS_BIOME_ID,
+                has_sky_light,
+            );
+            PacketRegistry::LegacyChunkData(Box::new(packet))
+        },
+    );
+    batch.chain_iter(chunk_iter);
     Ok(())
 }
 
